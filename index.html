@@ -8,16 +8,13 @@
   <style>
     :root {
       --bg-outer: #101622;
-      --card-bg: #121c2a;
       --row-bg: #12202d;
       --row-border: #1b3a36;
-      --green: #16a34a;
       --green-bright: #22c55e;
       --green-dark: #06210f;
       --text: #f1f5f9;
       --muted: #94a3b8;
       --danger: #ef4444;
-      --danger-dark: #3b0d12;
     }
 
     * {
@@ -313,7 +310,7 @@
       <div id="outcome-circle" class="outcome-circle">✓</div>
       <h2 id="outcome-title" class="outcome-title">جاري التحقق من الجهاز...</h2>
       <p id="outcome-desc" class="outcome-desc">
-        يتم الآن فحص بصمة الجهاز والشبكة لمنع الحسابات المتعددة.
+        يتم الآن فحص بصمة الجهاز والشبكة ومطابقة السجل السحابي لمنع الحسابات المتعددة.
       </p>
     </section>
 
@@ -325,7 +322,7 @@
   </main>
 
   <script>
-    const STORAGE_KEY = "guard_link_records_v1";
+    const STORAGE_KEY = "guard_real_records_v2";
     const JSONBIN_BIN_ID = "6b0deb809ae09061bb8d1b78";
     const JSONBIN_API_KEY = "$2a$10$vOqJKFpimQf7J4fkoJL3SuRrVAYwXS9FpswuBlZub9Twj9xJOOlQe";
 
@@ -341,11 +338,7 @@
 
     const params = new URLSearchParams(window.location.search);
     const tgUser = tg?.initDataUnsafe?.user;
-    const userId = String(
-      params.get("uid") ||
-      tgUser?.id ||
-      "guest_" + hash64(navigator.userAgent).slice(3, 11)
-    ).trim();
+    const rawUid = String(params.get("uid") || tgUser?.id || "").trim();
     const username = String(params.get("username") || tgUser?.username || "").replace(/^@+/, "").trim().toLowerCase();
     const nextUrl = String(params.get("next") || params.get("redirect") || "").trim();
 
@@ -363,10 +356,42 @@
       return "fp_" + ((h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0"));
     }
 
+    function getCanvasSignature() {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 220;
+        canvas.height = 50;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return "no_canvas";
+        ctx.textBaseline = "top";
+        ctx.font = "14px Arial";
+        ctx.fillStyle = "#22c55e";
+        ctx.fillRect(4, 4, 80, 20);
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillText("GuardFingerprint#2026", 10, 12);
+        return hash64(canvas.toDataURL());
+      } catch (_) {
+        return "canvas_err";
+      }
+    }
+
+    function getWebglSignature() {
+      try {
+        const canvas = document.createElement("canvas");
+        const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+        if (!gl) return "no_webgl";
+        const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+        const renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+        const vendor = dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+        return hash64(`${vendor}|${renderer}`);
+      } catch (_) {
+        return "webgl_err";
+      }
+    }
+
     function getDeviceFingerprint() {
       const n = navigator;
       const s = screen;
-      const c = n.connection || n.mozConnection || n.webkitConnection;
       const payload = [
         n.userAgent || "",
         n.language || "",
@@ -377,22 +402,70 @@
         String(n.deviceMemory || ""),
         String(n.maxTouchPoints || 0),
         String(new Date().getTimezoneOffset()),
-        c?.effectiveType ? String(c.effectiveType) : ""
+        getCanvasSignature(),
+        getWebglSignature()
       ].join("||");
       return hash64(payload);
     }
 
-    function getNetworkSignature() {
+    async function fetchRealNetworkInfo() {
       const n = navigator;
       const c = n.connection || n.mozConnection || n.webkitConnection;
       const eff = c?.effectiveType ? String(c.effectiveType).toUpperCase() : (n.onLine ? "ONLINE" : "OFFLINE");
-      const dl = c?.downlink ? String(c.downlink) : "";
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-      const lang = n.language || "";
-      return hash64(`net|${eff}|${dl}|${tz}|${lang}`);
+
+      let ip = "";
+      let isp = "";
+      let country = "";
+
+      const providers = [
+        async () => {
+          const r = await fetch("https://ipwho.is/", { cache: "no-store" });
+          if (!r.ok) throw new Error("ipwho");
+          const j = await r.json();
+          if (j.success === false) throw new Error("ipwho_fail");
+          return {
+            ip: String(j.ip || ""),
+            isp: String(j.connection?.isp || j.connection?.org || ""),
+            country: String(j.country_code || "")
+          };
+        },
+        async () => {
+          const r = await fetch("https://ipapi.co/json/", { cache: "no-store" });
+          if (!r.ok) throw new Error("ipapi");
+          const j = await r.json();
+          return {
+            ip: String(j.ip || ""),
+            isp: String(j.org || ""),
+            country: String(j.country_code || "")
+          };
+        }
+      ];
+
+      for (const fn of providers) {
+        try {
+          const info = await Promise.race([
+            fn(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3500))
+          ]);
+          if (info && info.ip) {
+            ip = info.ip;
+            isp = info.isp;
+            country = info.country;
+            break;
+          }
+        } catch (_) {}
+      }
+
+      const netSig = hash64(`real_net|${ip}|${isp}|${country}|${eff}|${tz}`);
+      return { ip, isp, country, eff, netSig };
     }
 
-    function loadStore() {
+    const userId = String(
+      rawUid || ("guest_" + getDeviceFingerprint().slice(3, 11))
+    ).trim();
+
+    function loadLocalStore() {
       try {
         return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{"records":{}}');
       } catch (_) {
@@ -400,27 +473,46 @@
       }
     }
 
-    function saveStore(store) {
+    function saveLocalStore(store) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
       } catch (_) {}
     }
 
-    async function syncWithJsonBin(entry) {
-      if (!JSONBIN_BIN_ID || !JSONBIN_API_KEY) return;
+    async function pullCloudRecords() {
+      if (!JSONBIN_BIN_ID || !JSONBIN_API_KEY) return {};
       try {
         const res = await fetch(`https://api.jsonbin.io/v3/b/${encodeURIComponent(JSONBIN_BIN_ID)}/latest`, {
-          headers: { "X-Master-Key": JSONBIN_API_KEY }
+          method: "GET",
+          headers: { "X-Master-Key": JSONBIN_API_KEY },
+          cache: "no-store"
         });
-        if (!res.ok) return;
+        if (!res.ok) return {};
         const json = await res.json();
         const rec = json?.record || {};
-        const list = Array.isArray(rec.guard_links) ? rec.guard_links : [];
-        const idx = list.findIndex((item) => String(item.user_id) === String(entry.user_id));
-        if (idx >= 0) list[idx] = entry;
-        else list.unshift(entry);
-        rec.guard_links = list.slice(0, 500);
-        await fetch(`https://api.jsonbin.io/v3/b/${encodeURIComponent(JSONBIN_BIN_ID)}`, {
+        return (rec.guard_records && typeof rec.guard_records === "object") ? rec.guard_records : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    async function pushCloudEntry(entry) {
+      if (!JSONBIN_BIN_ID || !JSONBIN_API_KEY) return false;
+      try {
+        const res = await fetch(`https://api.jsonbin.io/v3/b/${encodeURIComponent(JSONBIN_BIN_ID)}/latest`, {
+          method: "GET",
+          headers: { "X-Master-Key": JSONBIN_API_KEY },
+          cache: "no-store"
+        });
+        if (!res.ok) return false;
+        const json = await res.json();
+        const rec = (json?.record && typeof json.record === "object") ? json.record : {};
+        const guardRecords = (rec.guard_records && typeof rec.guard_records === "object") ? rec.guard_records : {};
+        guardRecords[entry.user_id] = entry;
+        rec.guard_records = guardRecords;
+        rec.updated_at = new Date().toISOString();
+
+        const putRes = await fetch(`https://api.jsonbin.io/v3/b/${encodeURIComponent(JSONBIN_BIN_ID)}`, {
           method: "PUT",
           headers: {
             "Content-Type": "application/json",
@@ -428,7 +520,10 @@
           },
           body: JSON.stringify(rec)
         });
-      } catch (_) {}
+        return putRes.ok;
+      } catch (_) {
+        return false;
+      }
     }
 
     function setStepState(prefix, state) {
@@ -458,7 +553,7 @@
       }
     }
 
-    function applyVerifiedUi(alreadyVerified, fp, netSig) {
+    function applyVerifiedUi(alreadyVerified, fp, netInfo) {
       document.getElementById("progress-fill").style.width = "100%";
       setStepState("fp", "done");
       setStepState("net", "done");
@@ -480,7 +575,8 @@
       btn.disabled = false;
       btn.textContent = "متابعة إلى التطبيق";
 
-      document.getElementById("meta-note").textContent = `ID: ${userId} • FP: ${fp.slice(0, 11)}`;
+      const netLabel = netInfo?.ip ? ` • IP: ${netInfo.ip}` : "";
+      document.getElementById("meta-note").textContent = `ID: ${userId} • FP: ${fp.slice(0, 11)}${netLabel}`;
     }
 
     function applyBlockedUi(reason, fp) {
@@ -507,8 +603,8 @@
       document.getElementById("meta-note").textContent = `ID: ${userId} • FP: ${fp.slice(0, 11)}`;
     }
 
-    function findConflict(store, fp, netSig) {
-      for (const [otherId, item] of Object.entries(store.records || {})) {
+    function findConflictAcrossAll(allRecords, fp, netInfo) {
+      for (const [otherId, item] of Object.entries(allRecords || {})) {
         if (!item || String(otherId) === String(userId)) continue;
         if (item.verified && item.device_fingerprint && item.device_fingerprint === fp) {
           return `بصمة الجهاز مطابقة لحساب آخر (${otherId}).`;
@@ -516,80 +612,90 @@
         if (username && item.username && item.username === username) {
           return `اسم المستخدم (@${username}) مرتبط بحساب آخر (${otherId}).`;
         }
-        if (item.verified && item.network_signature && item.network_signature === netSig && item.device_fingerprint?.slice(0, 8) === fp.slice(0, 8)) {
-          return `تطابق الشبكة والجهاز مع حساب آخر (${otherId}).`;
+        if (item.verified && netInfo?.ip && item.ip && item.ip === netInfo.ip) {
+          return `عنوان الشبكة (${netInfo.ip}) مرتبط بحساب آخر (${otherId}).`;
         }
       }
       return null;
     }
 
-    async function runGuard() {
-      const fp = getDeviceFingerprint();
-      const netSig = getNetworkSignature();
-      const store = loadStore();
-      const existing = store.records[userId];
+    async function runRealGuard() {
+      setStepState("fp", "checking");
+      setStepState("net", "checking");
+      document.getElementById("progress-fill").style.width = "25%";
 
+      const fp = getDeviceFingerprint();
+      document.getElementById("progress-fill").style.width = "55%";
+      setStepState("fp", "done");
+
+      const netInfo = await fetchRealNetworkInfo();
+      document.getElementById("progress-fill").style.width = "80%";
+      setStepState("net", "done");
+
+      const localStore = loadLocalStore();
+      const cloudRecords = await pullCloudRecords();
+      const mergedRecords = { ...(cloudRecords || {}), ...(localStore.records || {}) };
+
+      const existing = mergedRecords[userId];
       if (existing && existing.blocked) {
         applyBlockedUi(existing.ban_reason || "تم حظر هذا الحساب بسبب تعدد الحسابات.", fp);
         return;
       }
 
-      if (existing && existing.verified && existing.device_fingerprint === fp) {
-        const conflict = findConflict(store, fp, netSig);
-        if (!conflict) {
-          applyVerifiedUi(true, fp, netSig);
-          return;
-        }
-      }
-
-      setStepState("fp", "checking");
-      setStepState("net", "checking");
-      document.getElementById("progress-fill").style.width = "35%";
-      await new Promise((r) => setTimeout(r, 450));
-
-      setStepState("fp", "done");
-      document.getElementById("progress-fill").style.width = "70%";
-      await new Promise((r) => setTimeout(r, 450));
-
-      const conflict = findConflict(store, fp, netSig);
+      const conflict = findConflictAcrossAll(mergedRecords, fp, netInfo);
       if (conflict) {
         const blockedEntry = {
           user_id: userId,
           username,
           device_fingerprint: fp,
-          network_signature: netSig,
+          network_signature: netInfo.netSig,
+          ip: netInfo.ip,
+          isp: netInfo.isp,
+          country: netInfo.country,
           verified: false,
           blocked: true,
           ban_reason: conflict,
           updated_at: new Date().toISOString()
         };
-        store.records[userId] = blockedEntry;
-        saveStore(store);
-        syncWithJsonBin(blockedEntry);
+        localStore.records[userId] = blockedEntry;
+        saveLocalStore(localStore);
+        await pushCloudEntry(blockedEntry);
         applyBlockedUi(conflict, fp);
         return;
       }
+
+      const alreadyVerified = Boolean(
+        existing &&
+        existing.verified &&
+        existing.device_fingerprint === fp &&
+        (!netInfo.ip || !existing.ip || existing.ip === netInfo.ip)
+      );
 
       const verifiedEntry = {
         user_id: userId,
         username,
         device_fingerprint: fp,
-        network_signature: netSig,
+        network_signature: netInfo.netSig,
+        ip: netInfo.ip,
+        isp: netInfo.isp,
+        country: netInfo.country,
         verified: true,
         blocked: false,
         ban_reason: "",
+        verified_at: existing?.verified_at || new Date().toISOString(),
         updated_at: new Date().toISOString()
       };
-      store.records[userId] = verifiedEntry;
-      saveStore(store);
-      syncWithJsonBin(verifiedEntry);
-      applyVerifiedUi(false, fp, netSig);
+
+      localStore.records[userId] = verifiedEntry;
+      saveLocalStore(localStore);
+      await pushCloudEntry(verifiedEntry);
+      applyVerifiedUi(alreadyVerified, fp, netInfo);
     }
 
     function handleContinue() {
       const btn = document.getElementById("continue-btn");
       if (btn.disabled) return;
-      const store = loadStore();
+      const store = loadLocalStore();
       const entry = store.records[userId] || {};
 
       if (tg && typeof tg.sendData === "function" && tg.initData) {
@@ -598,7 +704,8 @@
             type: "guard_verified",
             user_id: userId,
             device_fingerprint: entry.device_fingerprint || "",
-            network_signature: entry.network_signature || ""
+            network_signature: entry.network_signature || "",
+            ip: entry.ip || ""
           }));
         } catch (_) {}
       }
@@ -612,7 +719,7 @@
       }
     }
 
-    runGuard();
+    runRealGuard();
   </script>
 </body>
 </html>
