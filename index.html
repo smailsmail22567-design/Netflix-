@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>التحقق — منع التعدد</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg-outer: #101622;
+      --card-bg: #121c2a;
+      --row-bg: #12202d;
+      --row-border: #1b3a36;
+      --green: #16a34a;
+      --green-bright: #22c55e;
+      --green-dark: #06210f;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --danger: #ef4444;
+      --danger-dark: #3b0d12;
+    }
+
+    * {
+      box-sizing: border-box;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg-outer);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px 14px;
+    }
+
+    .guard-shell {
+      width: 100%;
+      max-width: 420px;
+      background: linear-gradient(180deg, #131f2e 0%, #101926 100%);
+      border: 1px solid rgba(34, 197, 94, 0.16);
+      border-radius: 26px;
+      padding: 28px 20px 24px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+
+    .guard-head {
+      text-align: center;
+      margin-bottom: 18px;
+    }
+
+    .shield-ring {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      margin: 0 auto 16px;
+      background: rgba(22, 163, 74, 0.18);
+      border: 1.5px solid rgba(34, 197, 94, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .shield-ring.blocked {
+      background: rgba(239, 68, 68, 0.18);
+      border-color: rgba(239, 68, 68, 0.45);
+    }
+
+    .shield-ring svg {
+      width: 30px;
+      height: 30px;
+      stroke: #4ade80;
+      fill: none;
+      stroke-width: 2.2;
+    }
+
+    .shield-ring.blocked svg {
+      stroke: #f87171;
+    }
+
+    .guard-title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 800;
+      color: #ffffff;
+    }
+
+    .progress-track {
+      height: 6px;
+      width: 100%;
+      background: #1b2838;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 20px;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--green-bright);
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+
+    .progress-fill.blocked {
+      background: var(--danger);
+    }
+
+    .steps-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .step-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: var(--row-bg);
+      border: 1px solid var(--row-border);
+      transition: border-color 0.25s ease, opacity 0.25s ease;
+    }
+
+    .step-card.checking {
+      border-color: rgba(74, 222, 128, 0.55);
+    }
+
+    .step-card.fail {
+      background: #241319;
+      border-color: rgba(239, 68, 68, 0.55);
+    }
+
+    .step-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .step-check-circle {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--green-bright);
+      color: var(--green-dark);
+      font-weight: 900;
+      font-size: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .step-check-circle.spin {
+      background: rgba(34, 197, 94, 0.15);
+      border: 2.5px solid rgba(74, 222, 128, 0.25);
+      border-top-color: #4ade80;
+      color: transparent;
+      animation: spin 0.75s linear infinite;
+    }
+
+    .step-check-circle.fail {
+      background: var(--danger);
+      color: #ffffff;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .step-label {
+      font-size: 16px;
+      font-weight: 800;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .step-status {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #4ade80;
+      flex-shrink: 0;
+    }
+
+    .step-status.checking {
+      color: #94a3b8;
+    }
+
+    .step-status.fail {
+      color: #f87171;
+    }
+
+    .outcome-box {
+      text-align: center;
+      margin-bottom: 22px;
+    }
+
+    .outcome-circle {
+      width: 66px;
+      height: 66px;
+      border-radius: 50%;
+      margin: 0 auto 14px;
+      background: var(--green-bright);
+      color: var(--green-dark);
+      font-size: 32px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 10px 25px rgba(34, 197, 94, 0.25);
+    }
+
+    .outcome-circle.blocked {
+      background: var(--danger);
+      color: #ffffff;
+      box-shadow: 0 10px 25px rgba(239, 68, 68, 0.25);
+    }
+
+    .outcome-title {
+      margin: 0 0 8px;
+      font-size: 21px;
+      font-weight: 800;
+      color: #ffffff;
+    }
+
+    .outcome-desc {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.65;
+      color: #9fb0c0;
+    }
+
+    .continue-btn {
+      width: 100%;
+      border: none;
+      border-radius: 16px;
+      padding: 16px 18px;
+      font-size: 17px;
+      font-weight: 800;
+      background: var(--green-bright);
+      color: var(--green-dark);
+      cursor: pointer;
+      transition: transform 0.15s ease, opacity 0.2s ease, background 0.2s ease;
+    }
+
+    .continue-btn:active {
+      transform: scale(0.985);
+    }
+
+    .continue-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .continue-btn.blocked {
+      background: var(--danger);
+      color: #ffffff;
+      opacity: 1;
+      cursor: not-allowed;
+    }
+
+    .meta-note {
+      margin-top: 12px;
+      text-align: center;
+      font-size: 12px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <main class="guard-shell">
+    <header class="guard-head">
+      <div id="shield-ring" class="shield-ring">
+        <svg viewBox="0 0 24 24">
+          <path d="M12 3l7 3v6c0 5-3.2 8.6-7 10-3.8-1.4-7-5-7-10V6l7-3z" />
+        </svg>
+      </div>
+      <h1 class="guard-title">التحقق ومنع التعدد</h1>
+    </header>
+
+    <div class="progress-track">
+      <div id="progress-fill" class="progress-fill"></div>
+    </div>
+
+    <section class="steps-list" aria-label="خطوات التحقق">
+      <div id="row-fp" class="step-card checking">
+        <div class="step-right">
+          <div id="icon-fp" class="step-check-circle spin">✓</div>
+          <span class="step-label">1. فحص بصمة الجهاز</span>
+        </div>
+        <span id="status-fp" class="step-status checking">يفحص</span>
+      </div>
+
+      <div id="row-net" class="step-card checking">
+        <div class="step-right">
+          <div id="icon-net" class="step-check-circle spin">✓</div>
+          <span class="step-label">2. فحص الشبكة</span>
+        </div>
+        <span id="status-net" class="step-status checking">يفحص</span>
+      </div>
+    </section>
+
+    <section class="outcome-box">
+      <div id="outcome-circle" class="outcome-circle">✓</div>
+      <h2 id="outcome-title" class="outcome-title">جاري التحقق من الجهاز...</h2>
+      <p id="outcome-desc" class="outcome-desc">
+        يتم الآن فحص بصمة الجهاز والشبكة لمنع الحسابات المتعددة.
+      </p>
+    </section>
+
+    <button id="continue-btn" class="continue-btn" type="button" disabled onclick="handleContinue()">
+      متابعة إلى التطبيق
+    </button>
+
+    <div id="meta-note" class="meta-note"></div>
+  </main>
+
+  <script>
+    const STORAGE_KEY = "guard_link_records_v1";
+    const JSONBIN_BIN_ID = "6b0deb809ae09061bb8d1b78";
+    const JSONBIN_API_KEY = "$2a$10$vOqJKFpimQf7J4fkoJL3SuRrVAYwXS9FpswuBlZub9Twj9xJOOlQe";
+
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      try {
+        tg.ready?.();
+        tg.expand?.();
+        tg.setHeaderColor?.("#101622");
+        tg.setBackgroundColor?.("#101622");
+      } catch (_) {}
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const tgUser = tg?.initDataUnsafe?.user;
+    const userId = String(
+      params.get("uid") ||
+      tgUser?.id ||
+      "guest_" + hash64(navigator.userAgent).slice(3, 11)
+    ).trim();
+    const username = String(params.get("username") || tgUser?.username || "").replace(/^@+/, "").trim().toLowerCase();
+    const nextUrl = String(params.get("next") || params.get("redirect") || "").trim();
+
+    function hash64(input) {
+      let h1 = 0x811c9dc5;
+      let h2 = 0x01000193;
+      const str = String(input || "");
+      for (let i = 0; i < str.length; i++) {
+        const ch = str.charCodeAt(i);
+        h1 ^= ch;
+        h1 = Math.imul(h1, 0x01000193);
+        h2 ^= ch + (i % 7);
+        h2 = Math.imul(h2, 0x85ebca6b);
+      }
+      return "fp_" + ((h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0"));
+    }
+
+    function getDeviceFingerprint() {
+      const n = navigator;
+      const s = screen;
+      const c = n.connection || n.mozConnection || n.webkitConnection;
+      const payload = [
+        n.userAgent || "",
+        n.language || "",
+        (n.languages || []).join(","),
+        `${s.width}x${s.height}x${s.colorDepth}`,
+        Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+        String(n.hardwareConcurrency || ""),
+        String(n.deviceMemory || ""),
+        String(n.maxTouchPoints || 0),
+        String(new Date().getTimezoneOffset()),
+        c?.effectiveType ? String(c.effectiveType) : ""
+      ].join("||");
+      return hash64(payload);
+    }
+
+    function getNetworkSignature() {
+      const n = navigator;
+      const c = n.connection || n.mozConnection || n.webkitConnection;
+      const eff = c?.effectiveType ? String(c.effectiveType).toUpperCase() : (n.onLine ? "ONLINE" : "OFFLINE");
+      const dl = c?.downlink ? String(c.downlink) : "";
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+      const lang = n.language || "";
+      return hash64(`net|${eff}|${dl}|${tz}|${lang}`);
+    }
+
+    function loadStore() {
+      try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{"records":{}}');
+      } catch (_) {
+        return { records: {} };
+      }
+    }
+
+    function saveStore(store) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+      } catch (_) {}
+    }
+
+    async function syncWithJsonBin(entry) {
+      if (!JSONBIN_BIN_ID || !JSONBIN_API_KEY) return;
+      try {
+        const res = await fetch(`https://api.jsonbin.io/v3/b/${encodeURIComponent(JSONBIN_BIN_ID)}/latest`, {
+          headers: { "X-Master-Key": JSONBIN_API_KEY }
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        const rec = json?.record || {};
+        const list = Array.isArray(rec.guard_links) ? rec.guard_links : [];
+        const idx = list.findIndex((item) => String(item.user_id) === String(entry.user_id));
+        if (idx >= 0) list[idx] = entry;
+        else list.unshift(entry);
+        rec.guard_links = list.slice(0, 500);
+        await fetch(`https://api.jsonbin.io/v3/b/${encodeURIComponent(JSONBIN_BIN_ID)}`, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Master-Key": JSONBIN_API_KEY
+          },
+          body: JSON.stringify(rec)
+        });
+      } catch (_) {}
+    }
+
+    function setStepState(prefix, state) {
+      const row = document.getElementById(`row-${prefix}`);
+      const icon = document.getElementById(`icon-${prefix}`);
+      const status = document.getElementById(`status-${prefix}`);
+
+      row.classList.remove("checking", "fail");
+      icon.classList.remove("spin", "fail");
+      status.classList.remove("checking", "fail");
+
+      if (state === "checking") {
+        row.classList.add("checking");
+        icon.classList.add("spin");
+        icon.textContent = "✓";
+        status.classList.add("checking");
+        status.textContent = "يفحص";
+      } else if (state === "done") {
+        icon.textContent = "✓";
+        status.textContent = "تم";
+      } else if (state === "fail") {
+        row.classList.add("fail");
+        icon.classList.add("fail");
+        icon.textContent = "✕";
+        status.classList.add("fail");
+        status.textContent = "مرفوض";
+      }
+    }
+
+    function applyVerifiedUi(alreadyVerified, fp, netSig) {
+      document.getElementById("progress-fill").style.width = "100%";
+      setStepState("fp", "done");
+      setStepState("net", "done");
+
+      const circle = document.getElementById("outcome-circle");
+      circle.classList.remove("blocked");
+      circle.textContent = "✓";
+
+      document.getElementById("outcome-title").textContent = alreadyVerified
+        ? "جهازك موثّق مسبقاً"
+        : "تم التحقق بنجاح";
+
+      document.getElementById("outcome-desc").textContent = alreadyVerified
+        ? "تم التحقق من هذا الحساب والجهاز من قبل، يمكنك المتابعة مباشرة."
+        : "جهازك موثّق، وتم حفظ بيانات التحقق لمنع الحسابات المتعددة.";
+
+      const btn = document.getElementById("continue-btn");
+      btn.classList.remove("blocked");
+      btn.disabled = false;
+      btn.textContent = "متابعة إلى التطبيق";
+
+      document.getElementById("meta-note").textContent = `ID: ${userId} • FP: ${fp.slice(0, 11)}`;
+    }
+
+    function applyBlockedUi(reason, fp) {
+      document.getElementById("shield-ring").classList.add("blocked");
+      const bar = document.getElementById("progress-fill");
+      bar.classList.add("blocked");
+      bar.style.width = "100%";
+
+      setStepState("fp", "fail");
+      setStepState("net", "fail");
+
+      const circle = document.getElementById("outcome-circle");
+      circle.classList.add("blocked");
+      circle.textContent = "✕";
+
+      document.getElementById("outcome-title").textContent = "تم رصد حساب متعدد";
+      document.getElementById("outcome-desc").textContent = reason;
+
+      const btn = document.getElementById("continue-btn");
+      btn.classList.add("blocked");
+      btn.disabled = true;
+      btn.textContent = "الدخول محظور لمنع التعدد";
+
+      document.getElementById("meta-note").textContent = `ID: ${userId} • FP: ${fp.slice(0, 11)}`;
+    }
+
+    function findConflict(store, fp, netSig) {
+      for (const [otherId, item] of Object.entries(store.records || {})) {
+        if (!item || String(otherId) === String(userId)) continue;
+        if (item.verified && item.device_fingerprint && item.device_fingerprint === fp) {
+          return `بصمة الجهاز مطابقة لحساب آخر (${otherId}).`;
+        }
+        if (username && item.username && item.username === username) {
+          return `اسم المستخدم (@${username}) مرتبط بحساب آخر (${otherId}).`;
+        }
+        if (item.verified && item.network_signature && item.network_signature === netSig && item.device_fingerprint?.slice(0, 8) === fp.slice(0, 8)) {
+          return `تطابق الشبكة والجهاز مع حساب آخر (${otherId}).`;
+        }
+      }
+      return null;
+    }
+
+    async function runGuard() {
+      const fp = getDeviceFingerprint();
+      const netSig = getNetworkSignature();
+      const store = loadStore();
+      const existing = store.records[userId];
+
+      if (existing && existing.blocked) {
+        applyBlockedUi(existing.ban_reason || "تم حظر هذا الحساب بسبب تعدد الحسابات.", fp);
+        return;
+      }
+
+      if (existing && existing.verified && existing.device_fingerprint === fp) {
+        const conflict = findConflict(store, fp, netSig);
+        if (!conflict) {
+          applyVerifiedUi(true, fp, netSig);
+          return;
+        }
+      }
+
+      setStepState("fp", "checking");
+      setStepState("net", "checking");
+      document.getElementById("progress-fill").style.width = "35%";
+      await new Promise((r) => setTimeout(r, 450));
+
+      setStepState("fp", "done");
+      document.getElementById("progress-fill").style.width = "70%";
+      await new Promise((r) => setTimeout(r, 450));
+
+      const conflict = findConflict(store, fp, netSig);
+      if (conflict) {
+        const blockedEntry = {
+          user_id: userId,
+          username,
+          device_fingerprint: fp,
+          network_signature: netSig,
+          verified: false,
+          blocked: true,
+          ban_reason: conflict,
+          updated_at: new Date().toISOString()
+        };
+        store.records[userId] = blockedEntry;
+        saveStore(store);
+        syncWithJsonBin(blockedEntry);
+        applyBlockedUi(conflict, fp);
+        return;
+      }
+
+      const verifiedEntry = {
+        user_id: userId,
+        username,
+        device_fingerprint: fp,
+        network_signature: netSig,
+        verified: true,
+        blocked: false,
+        ban_reason: "",
+        updated_at: new Date().toISOString()
+      };
+      store.records[userId] = verifiedEntry;
+      saveStore(store);
+      syncWithJsonBin(verifiedEntry);
+      applyVerifiedUi(false, fp, netSig);
+    }
+
+    function handleContinue() {
+      const btn = document.getElementById("continue-btn");
+      if (btn.disabled) return;
+      const store = loadStore();
+      const entry = store.records[userId] || {};
+
+      if (tg && typeof tg.sendData === "function" && tg.initData) {
+        try {
+          tg.sendData(JSON.stringify({
+            type: "guard_verified",
+            user_id: userId,
+            device_fingerprint: entry.device_fingerprint || "",
+            network_signature: entry.network_signature || ""
+          }));
+        } catch (_) {}
+      }
+
+      if (nextUrl && /^https?:\/\//i.test(nextUrl)) {
+        window.location.href = nextUrl;
+      } else if (tg?.close) {
+        tg.close();
+      } else {
+        btn.textContent = "تم التحقق — يمكنك العودة للتطبيق";
+      }
+    }
+
+    runGuard();
+  </script>
+</body>
+</html>
